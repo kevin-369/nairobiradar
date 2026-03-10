@@ -793,7 +793,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initGPS();
   initOfflineDetection();
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
   }
 });
 
@@ -822,14 +822,14 @@ function initGPS() {
   navigator.geolocation.getCurrentPosition(
     pos => {
       onPosition(pos);
-      document.getElementById('gpsLoading').style.display = 'none';
+      document.getElementById('gpsLoading').remove();
       loadReports();
       startWatching();
     },
     err => {
       // Use Nairobi centre as fallback
       userLat = NAIROBI[0]; userLng = NAIROBI[1];
-      document.getElementById('gpsLoading').style.display = 'none';
+      document.getElementById('gpsLoading').remove();
       loadReports();
       document.getElementById('statusDot').style.background = 'var(--accent)';
     },
@@ -874,9 +874,26 @@ function onPosition(pos) {
 }
 
 // ── LOAD REPORTS ──
+const DEMO_MODE = SUPABASE_URL === 'YOUR_SUPABASE_URL';
+
+const DEMO_REPORTS = [
+  { id:'demo-1', type:'camera', lat:-1.2270, lng:36.8942, location:'Thika Superhighway — Roysambu', note:'Fixed camera, both lanes', votes:12, created_at:new Date(Date.now()-300000).toISOString(), expires_at:new Date(Date.now()+5400000).toISOString() },
+  { id:'demo-2', type:'trap',   lat:-1.3192, lng:36.8270, location:'Mombasa Road — JKIA Junction', note:'Unmarked police car on service lane', votes:8, created_at:new Date(Date.now()-600000).toISOString(), expires_at:new Date(Date.now()+4800000).toISOString() },
+  { id:'demo-3', type:'roadblock', lat:-1.2630, lng:36.7820, location:'Waiyaki Way — Westlands', note:'Vehicle checks, expect delays', votes:5, created_at:new Date(Date.now()-900000).toISOString(), expires_at:new Date(Date.now()+3600000).toISOString() },
+  { id:'demo-4', type:'camera', lat:-1.3080, lng:36.8350, location:'Ngong Road — Adams Arcade', note:'Mobile camera van, white Toyota', votes:3, created_at:new Date(Date.now()-1200000).toISOString(), expires_at:new Date(Date.now()+3000000).toISOString() },
+];
+
 async function loadReports() {
   const cached = getCached();
   if (cached.length) { reports = cached; renderAll(); }
+
+  // Demo mode — show sample data without Supabase
+  if (DEMO_MODE) {
+    reports = DEMO_REPORTS;
+    totalToday = reports.length;
+    renderAll();
+    return;
+  }
 
   if (!isOnline) return;
 
@@ -898,9 +915,10 @@ async function loadReports() {
 }
 
 // ── REALTIME SUBSCRIBE ──
+let _pollInterval = null;
 function subscribeRealtime() {
-  // Supabase realtime via polling fallback (no WS dependency)
-  setInterval(async () => {
+  if (_pollInterval) return; // prevent stacking
+  _pollInterval = setInterval(async () => {
     if (!isOnline) return;
     try {
       const now = new Date().toISOString();
@@ -974,6 +992,9 @@ function renderFeed() {
   const el = document.getElementById('feedPanel');
   const empty = document.getElementById('emptyFeed');
 
+  // Clear previous content first
+  el.innerHTML = '';
+
   if (!reports.length) {
     empty.style.display = 'block';
     return;
@@ -984,7 +1005,7 @@ function renderFeed() {
     const ti = typeInfo[r.type] || typeInfo.camera;
     const age = timeSince(r.created_at);
     return `
-      <div class="feed-card ${r.type}" onclick="flyTo(${r.lat},${r.lng},${r.id})">
+      <div class="feed-card ${r.type}" onclick="flyTo(${r.lat},${r.lng},'${r.id}')">`
         <div class="fc-top">
           <span class="fc-badge ${r.type}">${ti.icon} ${ti.label}</span>
           <span class="fc-time">${age}</span>
@@ -1066,6 +1087,8 @@ function triggerAlert(report, dist) {
 
 function dismissAlert() {
   document.getElementById('alertOverlay').classList.remove('visible');
+  // Mark current alerted IDs as dismissed so voice doesn't re-fire
+  alertedIds.forEach(id => dismissedIds.add(id));
 }
 
 // ── SPEECH ──
